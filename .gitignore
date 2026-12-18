@@ -3,3 +3,17 @@
 /Sujet_*/
 /data/
 *.zip
+
+# Local model weights
+/checkpoints/
+
+# Local Python and Jupyter files
+/.env
+__pycache__/
+.ipynb_checkpoints/
+
+# LaTeX build files (keep the report PDF)
+/rapport/*.aux
+/rapport/*.log
+/rapport/*.out
+/rapport/*.synctex.gz

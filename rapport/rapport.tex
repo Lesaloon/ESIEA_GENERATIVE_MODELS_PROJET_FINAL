@@ -1,0 +1,104 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+\fi
+\usepackage[french]{babel}
+\usepackage[margin=19mm]{geometry}
+\usepackage{amsmath,booktabs,caption,graphicx}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}{rapport/figures/}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\captionsetup{font=small}
+
+\newcommand{\auteur}{Guillian CARVILLE}
+
+\begin{document}
+
+{\small ESIEA \textbullet{} AI Mastery \textbullet{} Projet du module A \textbullet{} Sujet 1\par}
+{\LARGE\bfseries Repérer les défauts sur des bouteilles\par}
+{\large Contrôle qualité visuel sans exemples de défauts\par}
+{\small \auteur\par}
+
+\section{Problème et données}
+
+ShopFlow veut repérer les bouteilles endommagées sur des photos prises en fin de chaîne. Les défauts sont trop rares et trop variés pour constituer un bon jeu d'entraînement supervisé. L'idée est donc de partir de photos de bouteilles intactes, puis de signaler celles qui s'en écartent.
+
+La catégorie \texttt{bottle} de MVTec AD contient 209 images normales pour l'entraînement et la validation. Le test officiel comprend 83 photos : 20 normales, 20 grandes cassures, 22 petites cassures et 21 contaminations. Les images sont ramenées à \(128 \times 128\) pixels. Pour chacune des trois graines, 167 photos normales servent de référence ou d'entraînement et 42 à fixer les seuils. Les méthodes partagent la même partition pour chaque graine. Les étiquettes et les masques du test servent uniquement à l'évaluation.
+
+\section{De la photo à l'alerte}
+
+\textbf{Référence en pixels.}
+On réduit chaque photo à \(32 \times 32\) pixels et on calcule sa distance euclidienne à la photo normale d'entraînement la plus proche. Cette distance sert de score d'anomalie.
+
+\textbf{Autoencodeur.}
+L'encodeur comprime la photo et le décodeur en reconstruit une de même taille. Le réseau apprend à recopier des bouteilles intactes pendant 50 époques. Pour une nouvelle photo, on calcule l'écart au carré entre l'original et la reconstruction, puis on fait la moyenne sur les trois canaux de couleur. On obtient une carte d'erreur. La moyenne des pixels de cette carte donne le score utilisé pour déclencher l'alerte. Une petite cassure peut donc ressortir sur la carte sans faire beaucoup monter le score de l'image entière.
+
+\textbf{DINOv2 et cinq plus proches voisins (kNN).}
+DINOv2-small, préentraîné et utilisé sans réentraînement, résume chaque photo par un vecteur normalisé de 384 valeurs. On conserve les vecteurs des bouteilles intactes d'entraînement. Pour une nouvelle photo, on repère les cinq vecteurs normaux les plus proches du sien et on fait la moyenne des cinq distances euclidiennes. Si même les bouteilles les plus ressemblantes restent loin, le score monte. Ici, le score concerne l'image entière : il ne dit pas où se trouve le défaut.
+
+\textbf{Règle de décision.}
+Pour chaque méthode, le seuil est le 95\ieme{} centile des scores des 42 photos normales de validation. Toute photo dont le score \textbf{dépasse} ce seuil part au contrôle. Par exemple, avec DINOv2 et la graine 0, un score de \(0{,}168807\) passe sous le seuil de \(0{,}186895\) : c'est la petite cassure manquée de la figure~\ref{fig:dino}.
+
+\begin{center}
+  \begin{minipage}{\linewidth}
+  \centering
+  \includegraphics[width=.84\linewidth]{autoencodeur.png}
+  \captionof{figure}{Autoencodeur (graine 0) : une petite cassure et une bouteille intacte. De gauche à droite : photo, reconstruction, carte d'erreur et masque annoté. Les cartes partagent la même échelle.}
+  \label{fig:ae}
+  \end{minipage}
+\end{center}
+
+\newpage
+
+\section{Résultats}
+
+L'aire sous la courbe ROC (ROC-AUC) mesure la qualité du classement sans imposer de seuil. Les taux de détection et de fausses alertes répondent à la question pratique : quelles bouteilles sont envoyées au contrôle au seuil choisi~?
+
+\begin{center}
+  \begin{tabular}{@{}lccc@{}}
+    \toprule
+    Méthode & ROC-AUC & Défauts signalés & Fausses alertes \\
+    \midrule
+    Référence en pixels & \(0{,}928 \pm 0{,}003\) & \(86{,}2 \pm 11{,}5\,\%\) & \(20{,}0 \pm 8{,}7\,\%\) \\
+    Autoencodeur & \(0{,}600 \pm 0{,}014\) & \(48{,}7 \pm 6{,}5\,\%\) & \(31{,}7 \pm 10{,}4\,\%\) \\
+    DINOv2 + kNN & \(\mathbf{0{,}996} \pm 0{,}001\) & \(\mathbf{97{,}9} \pm 0{,}9\,\%\) & \(\mathbf{8{,}3} \pm 2{,}9\,\%\) \\
+    \bottomrule
+  \end{tabular}
+  \captionof{table}{Moyenne et écart-type sur trois graines. Le lot de test est le même pour les trois essais.}
+\end{center}
+
+DINOv2 repère les 20 grandes cassures et les 21 contaminations à chaque essai. Selon la graine, il signale 20 ou 21 des 22 petites cassures. Pour la graine 0, cela donne 62 défauts signalés sur 63 et deux fausses alertes sur 20 bouteilles intactes. Le 95\ieme{} centile sert à fixer le seuil sur la validation ; il ne garantit pas 5\,\% de fausses alertes sur un autre lot.
+
+\section{Ce qui n'a pas marché}
+
+\noindent
+\begin{minipage}[t]{.59\linewidth}
+  \vspace{0pt}
+  \textbf{L'autoencodeur repère des écarts sans toujours déclencher d'alerte.}
+  Sur la figure~\ref{fig:ae}, la carte réagit près de la petite cassure, mais son score de \(0{,}002263\) reste sous le seuil de \(0{,}002361\). Pour la graine 0, le pic d'erreur tombe dans le masque de 21 petites cassures sur 22, mais seules 14 déclenchent une alerte. La moyenne dilue l'erreur locale et les bords intacts produisent eux aussi des écarts. Sur les contaminations, le pic ne tombe dans le masque que pour 5 images sur 21.
+
+  \textbf{DINOv2 peut manquer un détail local.}
+  Sur la figure~\ref{fig:dino}, la cassure ratée tient dans une petite zone du bord. Le vecteur résume toute la photo : il peut donner trop peu de poids à ce détail. Les deux bouteilles intactes signalées rappellent qu'une grande distance aux voisins normaux n'est pas une preuve de défaut.
+\end{minipage}\hfill
+\begin{minipage}[t]{.36\linewidth}
+  \vspace{0pt}
+  \centering
+  \includegraphics[width=\linewidth]{erreurs-dinov2.png}
+  \captionof{figure}{DINOv2, graine 0 : une petite cassure ratée, puis deux fausses alertes.}
+  \label{fig:dino}
+\end{minipage}
+
+\section{Recommandation pour ShopFlow}
+
+Je recommande un pilote DINOv2 + kNN avec contrôle manuel des bouteilles signalées. Le 95\ieme{} centile est un point de départ : il faut le recalculer sur des bouteilles intactes photographiées sur la ligne, puis mesurer sur un lot indépendant le nombre de défauts ratés et le nombre de bouteilles à vérifier. Les trois essais réutilisent les mêmes 83 photos de test ; ils ne renseignent pas sur l'effet d'un changement d'éclairage, de caméra ou de série de production.
+
+% Si vous disposez de chiffres d'usine, préciser ici la cadence et le taux de fausses alertes acceptable.
+\vfill
+{\footnotesize
+\textbf{Sources.} Bergmann et al., \href{https://www.mvtec.com/company/research/datasets/mvtec-ad}{MVTec AD}, catégorie \texttt{bottle} ; Oquab et al., \href{https://arxiv.org/abs/2304.07193}{DINOv2} et poids \href{https://huggingface.co/facebook/dinov2-small}{DINOv2-small} ; notebook et outils de départ fournis par l'ESIEA. Les figures proviennent du notebook exécuté.
+\par}
+
+\end{document}
