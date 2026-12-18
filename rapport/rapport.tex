@@ -6,14 +6,33 @@
 \usepackage[french]{babel}
 \usepackage[margin=19mm]{geometry}
 \usepackage{amsmath,booktabs,caption,graphicx}
+\usepackage{tikz}
 \usepackage[hidelinks]{hyperref}
 
 \graphicspath{{figures/}{rapport/figures/}}
 \setlength{\parindent}{0pt}
-\setlength{\parskip}{4pt}
+\setlength{\parskip}{3pt}
 \captionsetup{font=small}
 
 \newcommand{\auteur}{Guillian CARVILLE}
+
+\definecolor{matricejuste}{HTML}{DBEEE7}
+\definecolor{matriceerreur}{HTML}{FBE5D2}
+\definecolor{matriceencre}{HTML}{233D3A}
+\definecolor{matriceombre}{HTML}{775034}
+
+% Position, méthode, puis vrais négatifs, faux positifs, faux négatifs, vrais positifs.
+\newcommand{\matriceconfusion}[6]{%
+  \begin{scope}[xshift=#1]
+    \node[font=\small\bfseries] at (.82,1.02) {#2};
+    \node at (0,.58) {Sans alerte};
+    \node at (1.64,.58) {Alerte};
+    \node[case juste] at (0,.18) {#3};
+    \node[case erreur] at (1.64,.18) {#4};
+    \node[case erreur] at (0,-.37) {#5};
+    \node[case juste] at (1.64,-.37) {#6};
+  \end{scope}%
+}
 
 \begin{document}
 
@@ -68,14 +87,31 @@ L'aire sous la courbe ROC (ROC-AUC) mesure la qualité du classement sans impose
     \bottomrule
   \end{tabular}
   \captionof{table}{Moyenne et écart-type sur trois graines. Le lot de test est le même pour les trois essais.}
+
+  \smallskip
+  \begin{tikzpicture}[
+    every node/.style={font=\footnotesize, text=matriceencre, inner sep=1pt},
+    case/.style={rounded corners=2pt, minimum width=1.55cm, minimum height=.47cm, font=\small\bfseries},
+    case juste/.style={case, fill=matricejuste},
+    case erreur/.style={case, fill=matriceerreur, text=matriceombre}
+  ]
+    \node[anchor=east, font=\footnotesize\bfseries] at (-.95,.58) {État réel};
+    \node[anchor=east] at (-.95,.18) {Intacte (20)};
+    \node[anchor=east] at (-.95,-.37) {Défectueuse (63)};
+    \matriceconfusion{0cm}{Référence en pixels}{15}{5}{4}{59}
+    \matriceconfusion{3.65cm}{Autoencodeur}{13}{7}{30}{33}
+    \matriceconfusion{7.30cm}{DINOv2 + kNN}{18}{2}{1}{62}
+  \end{tikzpicture}
+  \captionof{figure}{Matrices de confusion sur le test (graine 0). En vert : décisions correctes ; en orange : fausses alertes et défauts ratés.}
+  \label{fig:confusion}
 \end{center}
 
-DINOv2 repère les 20 grandes cassures et les 21 contaminations à chaque essai. Selon la graine, il signale 20 ou 21 des 22 petites cassures. Pour la graine 0, cela donne 62 défauts signalés sur 63 et deux fausses alertes sur 20 bouteilles intactes. Le 95\ieme{} centile sert à fixer le seuil sur la validation ; il ne garantit pas 5\,\% de fausses alertes sur un autre lot.
+DINOv2 repère les 20 grandes cassures et les 21 contaminations à chaque essai, ainsi que 20 ou 21 des 22 petites cassures selon la graine. La figure~\ref{fig:confusion} montre le compromis pour la graine 0 : une petite cassure passe et deux bouteilles intactes partent au contrôle. Le 95\ieme{} centile de validation ne garantit pas 5\,\% de fausses alertes sur un autre lot.
 
 \section{Ce qui n'a pas marché}
 
 \noindent
-\begin{minipage}[t]{.59\linewidth}
+\begin{minipage}[t]{.64\linewidth}
   \vspace{0pt}
   \textbf{L'autoencodeur repère des écarts sans toujours déclencher d'alerte.}
   Sur la figure~\ref{fig:ae}, la carte réagit près de la petite cassure, mais son score de \(0{,}002263\) reste sous le seuil de \(0{,}002361\). Pour la graine 0, le pic d'erreur tombe dans le masque de 21 petites cassures sur 22, mais seules 14 déclenchent une alerte. La moyenne dilue l'erreur locale et les bords intacts produisent eux aussi des écarts. Sur les contaminations, le pic ne tombe dans le masque que pour 5 images sur 21.
@@ -83,17 +119,17 @@ DINOv2 repère les 20 grandes cassures et les 21 contaminations à chaque essai.
   \textbf{DINOv2 peut manquer un détail local.}
   Sur la figure~\ref{fig:dino}, la cassure ratée tient dans une petite zone du bord. Le vecteur résume toute la photo : il peut donner trop peu de poids à ce détail. Les deux bouteilles intactes signalées rappellent qu'une grande distance aux voisins normaux n'est pas une preuve de défaut.
 \end{minipage}\hfill
-\begin{minipage}[t]{.36\linewidth}
+\begin{minipage}[t]{.32\linewidth}
   \vspace{0pt}
   \centering
   \includegraphics[width=\linewidth]{erreurs-dinov2.png}
-  \captionof{figure}{DINOv2, graine 0 : une petite cassure ratée, puis deux fausses alertes.}
+  \captionof{figure}{DINOv2 (graine 0) : un défaut raté et deux fausses alertes.}
   \label{fig:dino}
 \end{minipage}
 
 \section{Recommandation pour ShopFlow}
 
-Je recommande un pilote DINOv2 + kNN avec contrôle manuel des bouteilles signalées. Le 95\ieme{} centile est un point de départ : il faut le recalculer sur des bouteilles intactes photographiées sur la ligne, puis mesurer sur un lot indépendant le nombre de défauts ratés et le nombre de bouteilles à vérifier. Les trois essais réutilisent les mêmes 83 photos de test ; ils ne renseignent pas sur l'effet d'un changement d'éclairage, de caméra ou de série de production.
+Je recommande un pilote DINOv2 + kNN avec contrôle manuel. Recalculer le 95\ieme{} centile sur des bouteilles intactes de la ligne, puis mesurer les défauts ratés et la charge de contrôle sur un lot indépendant. Les 83 photos de test ne permettent pas d'évaluer l'effet d'un changement d'éclairage, de caméra ou de série.
 
 % Si vous disposez de chiffres d'usine, préciser ici la cadence et le taux de fausses alertes acceptable.
 \vfill
